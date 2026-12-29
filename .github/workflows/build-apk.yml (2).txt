@@ -1,0 +1,1211 @@
+name: Build Jarvis APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Generate full Jarvis Android project
+        run: |
+          mkdir -p app/src/main/java/com/ashish/jarvis
+          mkdir -p app/src/main/res/xml
+          mkdir -p app/src/main/res/values
+
+          cat << 'EOF' > gradle.properties
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          EOF
+
+          cat << 'EOF' > settings.gradle.kts
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "Jarvis"
+          include(":app")
+          EOF
+
+          cat << 'EOF' > build.gradle.kts
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF
+
+          cat << 'EOF' > app/build.gradle.kts
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "com.ashish.jarvis"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "com.ashish.jarvis"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 3
+                  versionName = "1.2"
+              }
+
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+
+          dependencies {
+              implementation("androidx.core:core-ktx:1.13.1")
+              implementation("androidx.appcompat:appcompat:1.7.0")
+              implementation("com.google.android.material:material:1.12.0")
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/res/values/strings.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">Jarvis</string>
+              <string name="acc_desc">Jarvis Screen Control (Banking Apps Blocked)</string>
+          </resources>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/xml/accessibility_service_config.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
+              android:canPerformGestures="true"
+              android:canRetrieveWindowContent="true"
+              android:description="@string/acc_desc"
+              android:notificationTimeout="100" />
+          EOF
+
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+
+              <application
+                  android:allowBackup="false"
+                  android:icon="@android:drawable/ic_btn_speak_now"
+                  android:label="@string/app_name"
+                  android:supportsRtl="true"
+                  android:theme="@style/Theme.Material3.Dark.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".FloatingJarvisService"
+                      android:exported="false"
+                      android:foregroundServiceType="specialUse">
+                      <property
+                          android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                          android:value="Voice assistant overlay control" />
+                  </service>
+
+                  <service
+                      android:name=".JarvisAccessibilityService"
+                      android:exported="false"
+                      android:label="Jarvis Screen Control"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/accessibility_service_config" />
+                  </service>
+
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/ashish/jarvis/BankingGuard.kt
+          package com.ashish.jarvis
+
+          object BankingGuard {
+
+              private val blockedPackages = setOf(
+                  "com.google.android.apps.nbu.paisa.user",
+                  "com.phonepe.app",
+                  "net.one97.paytm",
+                  "in.org.npci.upiapp",
+                  "com.dreamplug.androidapp",
+                  "com.sbi.lotusintouch",
+                  "com.sbi.SBIFreedomPlus",
+                  "com.snapwork.hdfc",
+                  "com.csam.icici.bank.imobile",
+                  "com.axis.mobile",
+                  "com.msf.kbank.mobile",
+                  "com.Version1",
+                  "com.bob.mconnect",
+                  "com.freecharge.android",
+                  "com.mobikwik_new",
+                  "com.bharatpe.app",
+                  "com.nextbillion.groww",
+                  "com.zerodha.kite3"
+              )
+
+              private val blockedPackageKeywords = listOf(
+                  "bank", "upi", "paisa", "paytm", "phonepe", "yono",
+                  "wallet", "finserv", "bajaj", "cred", "slice", "razorpay",
+                  "npci", "netbanking", "demat", "broking"
+              )
+
+              private val sensitiveScreenKeywords = listOf(
+                  "enter upi pin", "upi pin", "enter mpin", "debit card",
+                  "credit card", "cvv", "net banking", "proceed to pay",
+                  "pay now", "confirm payment", "bank balance"
+              )
+
+              private val blockedGoalKeywords = listOf(
+                  "gpay", "google pay", "phonepe", "paytm", "bhim", "upi",
+                  "yono", "sbi", "hdfc", "icici", "bank", "paise bhej",
+                  "money transfer", "payment", "balance check", "groww", "zerodha", "cred"
+              )
+
+              fun isBlockedPackage(packageName: String?): Boolean {
+                  if (packageName.isNullOrBlank()) return false
+                  val pkg = packageName.lowercase()
+                  if (pkg in blockedPackages) return true
+                  return blockedPackageKeywords.any { pkg.contains(it) }
+              }
+
+              fun hasSensitiveScreenText(text: String?): Boolean {
+                  if (text.isNullOrBlank()) return false
+                  val lower = text.lowercase()
+                  return sensitiveScreenKeywords.any { lower.contains(it) }
+              }
+
+              fun isBlockedGoal(goal: String?): Boolean {
+                  if (goal.isNullOrBlank()) return false
+                  val lower = goal.lowercase()
+                  return blockedGoalKeywords.any { lower.contains(it) }
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/ashish/jarvis/JarvisAccessibilityService.kt
+          package com.ashish.jarvis
+
+          import android.accessibilityservice.AccessibilityService
+          import android.accessibilityservice.GestureDescription
+          import android.content.Intent
+          import android.graphics.Path
+          import android.graphics.Rect
+          import android.os.Bundle
+          import android.view.accessibility.AccessibilityEvent
+          import android.view.accessibility.AccessibilityNodeInfo
+
+          class JarvisAccessibilityService : AccessibilityService() {
+
+              companion object {
+                  @Volatile
+                  var instance: JarvisAccessibilityService? = null
+              }
+
+              override fun onServiceConnected() {
+                  super.onServiceConnected()
+                  instance = this
+              }
+
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+
+              override fun onInterrupt() {}
+
+              override fun onDestroy() {
+                  super.onDestroy()
+                  instance = null
+              }
+
+              fun getCurrentPackage(): String {
+                  return rootInActiveWindow?.packageName?.toString() ?: ""
+              }
+
+              fun dumpUiTree(): String {
+                  val root = rootInActiveWindow ?: return "NO_SCREEN_ACCESS"
+                  val pkg = root.packageName?.toString() ?: ""
+
+                  if (BankingGuard.isBlockedPackage(pkg)) {
+                      return "BLOCKED_BANKING_APP:$pkg"
+                  }
+
+                  val sb = StringBuilder()
+                  sb.append("ACTIVE_APP=$pkg\n")
+                  var count = 0
+                  var sensitiveHit = false
+
+                  fun traverse(node: AccessibilityNodeInfo?) {
+                      if (node == null || count >= 55 || sensitiveHit) return
+
+                      val text = node.text?.toString()?.trim()?.replace("\n", " ") ?: ""
+                      val desc = node.contentDescription?.toString()?.trim()?.replace("\n", " ") ?: ""
+
+                      if (BankingGuard.hasSensitiveScreenText(text) || BankingGuard.hasSensitiveScreenText(desc)) {
+                          sensitiveHit = true
+                          return
+                      }
+
+                      if (text.isNotEmpty() || desc.isNotEmpty() || node.isClickable || node.isEditable) {
+                          val rect = Rect()
+                          node.getBoundsInScreen(rect)
+                          if (rect.width() > 0 && rect.height() > 0) {
+                              val cx = rect.centerX()
+                              val cy = rect.centerY()
+                              sb.append("[")
+                              if (text.isNotEmpty()) sb.append("T=\"${text.take(40)}\" ")
+                              if (desc.isNotEmpty()) sb.append("D=\"${desc.take(30)}\" ")
+                              if (node.isEditable) sb.append("EDIT ")
+                              if (node.isClickable) sb.append("CLICK ")
+                              sb.append("XY=($cx,$cy)]\n")
+                              count++
+                          }
+                      }
+
+                      for (i in 0 until node.childCount) {
+                          traverse(node.getChild(i))
+                      }
+                  }
+
+                  traverse(root)
+                  return if (sensitiveHit) "BLOCKED_SENSITIVE_SCREEN" else sb.toString()
+              }
+
+              fun performTap(x: Float, y: Float): Boolean {
+                  if (BankingGuard.isBlockedPackage(getCurrentPackage())) return false
+                  val path = Path().apply { moveTo(x, y) }
+                  val stroke = GestureDescription.StrokeDescription(path, 0, 70)
+                  val gesture = GestureDescription.Builder().addStroke(stroke).build()
+                  return dispatchGesture(gesture, null, null)
+              }
+
+              fun performSwipe(x1: Float, y1: Float, x2: Float, y2: Float): Boolean {
+                  if (BankingGuard.isBlockedPackage(getCurrentPackage())) return false
+                  val path = Path().apply {
+                      moveTo(x1, y1)
+                      lineTo(x2, y2)
+                  }
+                  val stroke = GestureDescription.StrokeDescription(path, 0, 300)
+                  val gesture = GestureDescription.Builder().addStroke(stroke).build()
+                  return dispatchGesture(gesture, null, null)
+              }
+
+              fun performType(text: String): Boolean {
+                  if (BankingGuard.isBlockedPackage(getCurrentPackage())) return false
+                  val root = rootInActiveWindow ?: return false
+                  val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                      ?: findFirstEditable(root)
+                      ?: return false
+
+                  val args = Bundle().apply {
+                      putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                  }
+                  return focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+              }
+
+              private fun findFirstEditable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+                  if (node == null) return null
+                  if (node.isEditable && node.isVisibleToUser) return node
+                  for (i in 0 until node.childCount) {
+                      val found = findFirstEditable(node.getChild(i))
+                      if (found != null) return found
+                  }
+                  return null
+              }
+
+              fun openApp(packageName: String): Boolean {
+                  if (BankingGuard.isBlockedPackage(packageName)) return false
+                  val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return false
+                  intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                  startActivity(intent)
+                  return true
+              }
+
+              fun getSafeInstalledAppsList(): List<Pair<String, String>> {
+                  val intent = Intent(Intent.ACTION_MAIN, null).apply {
+                      addCategory(Intent.CATEGORY_LAUNCHER)
+                  }
+                  val apps = packageManager.queryIntentActivities(intent, 0)
+                  return apps.mapNotNull { info ->
+                      val pkg = info.activityInfo.packageName
+                      if (BankingGuard.isBlockedPackage(pkg)) null
+                      else Pair(info.loadLabel(packageManager).toString(), pkg)
+                  }.distinctBy { it.second }
+              }
+
+              fun getSafeInstalledApps(): String {
+                  return getSafeInstalledAppsList()
+                      .take(65)
+                      .joinToString(", ") { "${it.first}=${it.second}" }
+              }
+
+              fun findSafeAppByName(query: String): Pair<String, String>? {
+                  val q = query.trim().lowercase()
+                  if (q.length < 2) return null
+                  val list = getSafeInstalledAppsList()
+                  return list.firstOrNull { it.first.lowercase() == q }
+                      ?: list.firstOrNull { it.first.lowercase().startsWith(q) }
+                      ?: list.firstOrNull { it.first.lowercase().contains(q) }
+              }
+
+              fun pressBack() = performGlobalAction(GLOBAL_ACTION_BACK)
+              fun pressHome() = performGlobalAction(GLOBAL_ACTION_HOME)
+              fun pressRecents() = performGlobalAction(GLOBAL_ACTION_RECENTS)
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/ashish/jarvis/JarvisAgent.kt
+          package com.ashish.jarvis
+
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.delay
+          import kotlinx.coroutines.withContext
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.io.OutputStreamWriter
+          import java.net.HttpURLConnection
+          import java.net.URL
+
+          object JarvisAgent {
+
+              @Volatile
+              var isRunning = false
+
+              // Ultra-fast Groq LPU free-tier models (~500-1000 tok/s)
+              private val groqModels = listOf(
+                  "openai/gpt-oss-20b",
+                  "openai/gpt-oss-120b",
+                  "qwen/qwen3.8-27b"
+              )
+
+              // Backup Gemini free-tier models
+              private val geminiModels = listOf(
+                  "gemini-2.5-flash-lite",
+                  "gemini-3.1-flash-lite",
+                  "gemini-3.5-flash-lite"
+              )
+
+              fun stop() {
+                  isRunning = false
+              }
+
+              suspend fun runCommand(
+                  groqKeyInput: String,
+                  geminiKeyInput: String,
+                  userGoal: String,
+                  onStatus: (String) -> Unit
+              ): String = withContext(Dispatchers.IO) {
+                  val service = JarvisAccessibilityService.instance
+                      ?: return@withContext "Boss, Accessibility Service on nahi hai."
+
+                  if (BankingGuard.isBlockedGoal(userGoal)) {
+                      return@withContext "Security block boss! Banking ya payment tasks blocked hain."
+                  }
+
+                  // 1. Instant Local Fast-Path (0ms API wait for simple commands)
+                  tryInstantLocalAction(service, userGoal)?.let { instantReply ->
+                      onStatus("Instant local action!")
+                      return@withContext instantReply
+                  }
+
+                  // Auto-detect if user pasted Groq key (gsk_) into Gemini box or vice versa
+                  var groqKey = groqKeyInput.trim()
+                  var geminiKey = geminiKeyInput.trim()
+                  if (groqKey.isBlank() && geminiKey.startsWith("gsk_")) {
+                      groqKey = geminiKey
+                      geminiKey = ""
+                  } else if (geminiKey.isBlank() && groqKey.startsWith("AIza")) {
+                      geminiKey = groqKey
+                      groqKey = ""
+                  }
+
+                  if (groqKey.isBlank() && geminiKey.isBlank()) {
+                      return@withContext "Boss, pehle Groq ya Gemini API key save karo."
+                  }
+
+                  isRunning = true
+                  val installedApps = service.getSafeInstalledApps()
+                  val history = mutableListOf<String>()
+                  var sendAppsList = true
+
+                  try {
+                      for (step in 1..14) {
+                          if (!isRunning) return@withContext "Rok diya boss."
+
+                          val uiTree = service.dumpUiTree()
+                          if (uiTree.startsWith("BLOCKED_")) {
+                              isRunning = false
+                              return@withContext "Security block boss! Banking ya payment screen pe kaam nahi karunga."
+                          }
+
+                          val t0 = System.currentTimeMillis()
+                          onStatus("Step $step thinking...")
+
+                          val appsForPrompt = if (sendAppsList) installedApps else "(already provided)"
+                          val (decision, usedModel, err) = askAiSmart(
+                              groqKey, geminiKey, userGoal, appsForPrompt, uiTree, history, onStatus
+                          )
+                          if (decision == null) {
+                              return@withContext "AI error boss: $err"
+                          }
+
+                          val ms = System.currentTimeMillis() - t0
+                          val action = decision.optString("action", "DONE").uppercase()
+                          val reply = decision.optString("reply", "Done, boss.")
+                          onStatus("Step $step: $action (${ms}ms • $usedModel)")
+                          history.add("S$step:$decision")
+                          sendAppsList = false
+
+                          when (action) {
+                              "OPEN_APP" -> {
+                                  val pkg = decision.optString("package", "")
+                                  if (BankingGuard.isBlockedPackage(pkg)) {
+                                      return@withContext "Blocked boss! Banking app open nahi kar sakta."
+                                  }
+                                  val ok = service.openApp(pkg)
+                                  if (!ok) {
+                                      history.add("OPEN_FAILED:$pkg")
+                                      sendAppsList = true
+                                  }
+                                  delay(1100)
+                              }
+                              "TAP" -> {
+                                  val x = decision.optDouble("x", 0.0).toFloat()
+                                  val y = decision.optDouble("y", 0.0).toFloat()
+                                  service.performTap(x, y)
+                                  delay(650)
+                              }
+                              "TYPE" -> {
+                                  val text = decision.optString("text", "")
+                                  service.performType(text)
+                                  delay(550)
+                              }
+                              "SWIPE" -> {
+                                  val x1 = decision.optDouble("x1", 500.0).toFloat()
+                                  val y1 = decision.optDouble("y1", 1500.0).toFloat()
+                                  val x2 = decision.optDouble("x2", 500.0).toFloat()
+                                  val y2 = decision.optDouble("y2", 500.0).toFloat()
+                                  service.performSwipe(x1, y1, x2, y2)
+                                  delay(650)
+                              }
+                              "BACK" -> {
+                                  service.pressBack()
+                                  delay(550)
+                              }
+                              "HOME" -> {
+                                  service.pressHome()
+                                  delay(550)
+                              }
+                              "RECENTS" -> {
+                                  service.pressRecents()
+                                  delay(550)
+                              }
+                              "WAIT" -> delay(1000)
+                              "DONE", "BLOCKED" -> {
+                                  isRunning = false
+                                  return@withContext reply
+                              }
+                              else -> delay(600)
+                          }
+                      }
+                      return@withContext "14 steps poore ho gaye boss, task yahan tak pahuncha diya."
+                  } catch (e: Exception) {
+                      return@withContext "Error aaya boss: ${e.message?.take(80)}"
+                  } finally {
+                      isRunning = false
+                  }
+              }
+
+              private fun tryInstantLocalAction(service: JarvisAccessibilityService, rawGoal: String): String? {
+                  val g = rawGoal.trim().lowercase().replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\s+"), " ").trim()
+                  if (g in listOf("back", "go back", "piche jao", "peeche jao", "back karo")) {
+                      service.pressBack()
+                      return "Back kar diya. Done, boss."
+                  }
+                  if (g in listOf("home", "go home", "home screen", "home jao")) {
+                      service.pressHome()
+                      return "Home screen pe aa gaya. Done, boss."
+                  }
+                  if (g in listOf("recents", "recent apps", "recent")) {
+                      service.pressRecents()
+                      return "Recent apps khol diye. Done, boss."
+                  }
+
+                  // Skip fast-path if multi-step words are present
+                  val multiStepMarkers = listOf(" and ", " aur ", " search ", " play ", " bajao", " bhej", " send ", " message ", " msg ", " call ", " type ", " likh", " par ", " pe ", " me ", " mein ", " ke ", " ka ")
+                  if (multiStepMarkers.any { g.contains(it) }) return null
+
+                  val words = g.split(" ")
+                  if (words.size in 2..3) {
+                      val target = when {
+                          words.first() in listOf("open", "launch", "start") -> words.drop(1).joinToString(" ")
+                          words.last() in listOf("kholo", "khol", "open", "chalao") -> words.dropLast(1).joinToString(" ")
+                          words.size == 3 && words[1] in listOf("open", "chalu", "start") && words[2] == "karo" -> words[0]
+                          else -> null
+                      }
+                      if (!target.isNullOrBlank()) {
+                          val match = service.findSafeAppByName(target)
+                          if (match != null && service.openApp(match.second)) {
+                              return "${match.first} khol diya. Done, boss."
+                          }
+                      }
+                  }
+                  return null
+              }
+
+              private suspend fun askAiSmart(
+                  groqKey: String,
+                  geminiKey: String,
+                  goal: String,
+                  apps: String,
+                  uiTree: String,
+                  history: List<String>,
+                  onStatus: (String) -> Unit
+              ): Triple<JSONObject?, String, String> {
+                  val prompt = buildPrompt(goal, apps, uiTree, history)
+                  var lastError = "No API key"
+
+                  // Priority 1: Groq LPU (ultra fast)
+                  if (groqKey.isNotBlank()) {
+                      for (model in groqModels) {
+                          if (!isRunning) return Triple(null, "", "Stopped")
+                          val (json, code, msg) = callGroq(model, groqKey, prompt)
+                          if (json != null) return Triple(json, model.substringAfter("/"), "")
+                          lastError = "Groq($model): HTTP $code $msg"
+                          if (code == 401 || code == 403) break // Invalid Groq key
+                          onStatus("Groq $model ($code), switching...")
+                      }
+                  }
+
+                  // Priority 2: Gemini Backup
+                  if (geminiKey.isNotBlank()) {
+                      for (model in geminiModels) {
+                          if (!isRunning) return Triple(null, "", "Stopped")
+                          val (json, code, msg) = callGemini(model, geminiKey, prompt)
+                          if (json != null) return Triple(json, model, "")
+                          lastError = "Gemini($model): HTTP $code $msg"
+                          if (code == 400 || code == 401 || code == 403) break
+                          onStatus("Gemini $model ($code), switching...")
+                      }
+                  }
+
+                  return Triple(null, "", lastError)
+              }
+
+              private fun buildPrompt(goal: String, apps: String, uiTree: String, history: List<String>): String {
+                  return """
+          You are Jarvis, a fast Android phone automation agent. Return ONLY ONE valid JSON object.
+
+          SAFETY: NEVER touch banking, UPI, wallet, payment, or money transfer apps. If requested, return {"action":"BLOCKED","reply":"Banking tasks blocked hain boss."}.
+
+          ACTIONS:
+          {"action":"OPEN_APP","package":"pkg.name"}
+          {"action":"TAP","x":540,"y":1200}
+          {"action":"TYPE","text":"hello"}
+          {"action":"SWIPE","x1":540,"y1":1600,"x2":540,"y2":500}
+          {"action":"BACK"}
+          {"action":"HOME"}
+          {"action":"WAIT"}
+          {"action":"DONE","reply":"Short Hinglish confirmation ending with Done, boss."}
+
+          GOAL: $goal
+          APPS: $apps
+          HISTORY: ${history.takeLast(5).joinToString(" | ")}
+          SCREEN:
+          $uiTree
+                  """.trimIndent()
+              }
+
+              private fun callGroq(model: String, apiKey: String, prompt: String): Triple<JSONObject?, Int, String> {
+                  val url = URL("https://api.groq.com/openai/v1/chat/completions")
+                  val payload = JSONObject().apply {
+                      put("model", model)
+                      put("messages", JSONArray().put(
+                          JSONObject().apply {
+                              put("role", "user")
+                              put("content", prompt)
+                          }
+                      ))
+                      put("temperature", 0.1)
+                      put("max_completion_tokens", 250)
+                      put("response_format", JSONObject().put("type", "json_object"))
+                      if (model.startsWith("openai/gpt-oss")) {
+                          put("reasoning_effort", "low")
+                      }
+                  }
+
+                  val conn = (url.openConnection() as HttpURLConnection).apply {
+                      requestMethod = "POST"
+                      setRequestProperty("Content-Type", "application/json")
+                      setRequestProperty("Authorization", "Bearer $apiKey")
+                      doOutput = true
+                      connectTimeout = 10000
+                      readTimeout = 15000
+                  }
+
+                  try {
+                      OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
+                      val code = conn.responseCode
+                      val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                      val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
+                      if (code !in 200..299) {
+                          val errMsg = try {
+                              JSONObject(body).optJSONObject("error")?.optString("type") ?: "ERR"
+                          } catch (_: Exception) { "ERR" }
+                          return Triple(null, code, errMsg)
+                      }
+                      val rawText = JSONObject(body)
+                          .getJSONArray("choices")
+                          .getJSONObject(0)
+                          .getJSONObject("message")
+                          .getString("content")
+                          .trim()
+                      return Triple(extractJson(rawText), code, "OK")
+                  } catch (e: Exception) {
+                      return Triple(null, 0, e.message?.take(35) ?: "NET_ERR")
+                  } finally {
+                      conn.disconnect()
+                  }
+              }
+
+              private fun callGemini(model: String, apiKey: String, prompt: String): Triple<JSONObject?, Int, String> {
+                  val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
+                  val payload = JSONObject().apply {
+                      put("contents", JSONArray().put(
+                          JSONObject().put("parts", JSONArray().put(
+                              JSONObject().put("text", prompt)
+                          ))
+                      ))
+                      put("generationConfig", JSONObject().apply {
+                          put("responseMimeType", "application/json")
+                          put("temperature", 0.1)
+                      })
+                  }
+
+                  val conn = (url.openConnection() as HttpURLConnection).apply {
+                      requestMethod = "POST"
+                      setRequestProperty("Content-Type", "application/json")
+                      doOutput = true
+                      connectTimeout = 10000
+                      readTimeout = 15000
+                  }
+
+                  try {
+                      OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
+                      val code = conn.responseCode
+                      val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                      val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
+                      if (code !in 200..299) {
+                          val errMsg = try {
+                              JSONObject(body).optJSONObject("error")?.optString("status") ?: "ERR"
+                          } catch (_: Exception) { "ERR" }
+                          return Triple(null, code, errMsg)
+                      }
+                      val rawText = JSONObject(body)
+                          .getJSONArray("candidates")
+                          .getJSONObject(0)
+                          .getJSONObject("content")
+                          .getJSONArray("parts")
+                          .getJSONObject(0)
+                          .getString("text")
+                          .trim()
+                      return Triple(extractJson(rawText), code, "OK")
+                  } catch (e: Exception) {
+                      return Triple(null, 0, e.message?.take(35) ?: "NET_ERR")
+                  } finally {
+                      conn.disconnect()
+                  }
+              }
+
+              private fun extractJson(rawText: String): JSONObject {
+                  val start = rawText.indexOf('{')
+                  val end = rawText.lastIndexOf('}')
+                  val clean = if (start != -1 && end > start) rawText.substring(start, end + 1) else rawText
+                  return JSONObject(clean)
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/ashish/jarvis/FloatingJarvisService.kt
+          package com.ashish.jarvis
+
+          import android.app.*
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.ServiceInfo
+          import android.graphics.Color
+          import android.graphics.PixelFormat
+          import android.graphics.drawable.GradientDrawable
+          import android.os.*
+          import android.speech.RecognitionListener
+          import android.speech.RecognizerIntent
+          import android.speech.SpeechRecognizer
+          import android.speech.tts.TextToSpeech
+          import android.view.*
+          import android.widget.TextView
+          import android.widget.Toast
+          import androidx.core.app.NotificationCompat
+          import kotlinx.coroutines.*
+          import java.util.Locale
+          import kotlin.math.abs
+
+          class FloatingJarvisService : Service() {
+
+              private lateinit var windowManager: WindowManager
+              private lateinit var orbView: TextView
+              private var speechRecognizer: SpeechRecognizer? = null
+              private var tts: TextToSpeech? = null
+              private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+              private var isListening = false
+
+              override fun onBind(intent: Intent?): IBinder? = null
+
+              override fun onCreate() {
+                  super.onCreate()
+                  startForegroundNotification()
+                  initTts()
+                  createFloatingOrb()
+              }
+
+              private fun startForegroundNotification() {
+                  val channelId = "jarvis_orb_channel"
+                  val channel = NotificationChannel(
+                      channelId, "Jarvis Assistant", NotificationManager.IMPORTANCE_LOW
+                  )
+                  getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+
+                  val notification = NotificationCompat.Builder(this, channelId)
+                      .setContentTitle("Jarvis Turbo Active")
+                      .setContentText("Tap floating orb to give voice command")
+                      .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                      .build()
+
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                      startForeground(101, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                  } else {
+                      startForeground(101, notification)
+                  }
+              }
+
+              private fun initTts() {
+                  tts = TextToSpeech(this) { status ->
+                      if (status == TextToSpeech.SUCCESS) {
+                          tts?.language = Locale.forLanguageTag("en-IN")
+                      }
+                  }
+              }
+
+              private fun speak(msg: String) {
+                  tts?.speak(msg, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply")
+              }
+
+              private fun createFloatingOrb() {
+                  windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+
+                  orbView = TextView(this).apply {
+                      text = "J"
+                      textSize = 20f
+                      setTextColor(Color.WHITE)
+                      gravity = Gravity.CENTER
+                      background = makeOrbBg("#1E293B", "#3B82F6")
+                  }
+
+                  val size = (58 * resources.displayMetrics.density).toInt()
+                  val params = WindowManager.LayoutParams(
+                      size, size,
+                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                      PixelFormat.TRANSLUCENT
+                  ).apply {
+                      gravity = Gravity.TOP or Gravity.START
+                      x = 40
+                      y = 400
+                  }
+
+                  var initX = 0
+                  var initY = 0
+                  var touchX = 0f
+                  var touchY = 0f
+
+                  orbView.setOnTouchListener { _, event ->
+                      when (event.action) {
+                          MotionEvent.ACTION_DOWN -> {
+                              initX = params.x
+                              initY = params.y
+                              touchX = event.rawX
+                              touchY = event.rawY
+                              true
+                          }
+                          MotionEvent.ACTION_MOVE -> {
+                              params.x = initX + (event.rawX - touchX).toInt()
+                              params.y = initY + (event.rawY - touchY).toInt()
+                              windowManager.updateViewLayout(orbView, params)
+                              true
+                          }
+                          MotionEvent.ACTION_UP -> {
+                              val moved = abs(event.rawX - touchX) + abs(event.rawY - touchY)
+                              if (moved < 20) handleOrbTap()
+                              true
+                          }
+                          else -> false
+                      }
+                  }
+
+                  windowManager.addView(orbView, params)
+              }
+
+              private fun makeOrbBg(fillHex: String, strokeHex: String): GradientDrawable {
+                  return GradientDrawable().apply {
+                      shape = GradientDrawable.OVAL
+                      setColor(Color.parseColor(fillHex))
+                      setStroke(6, Color.parseColor(strokeHex))
+                  }
+              }
+
+              private fun handleOrbTap() {
+                  if (JarvisAgent.isRunning) {
+                      JarvisAgent.stop()
+                      updateOrbState("J", "#1E293B", "#3B82F6")
+                      Toast.makeText(this, "Jarvis stopped", Toast.LENGTH_SHORT).show()
+                      return
+                  }
+                  if (isListening) return
+                  startVoiceListening()
+              }
+
+              private fun startVoiceListening() {
+                  isListening = true
+                  updateOrbState("...", "#1E3A8A", "#60A5FA")
+
+                  speechRecognizer?.destroy()
+                  speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+                      setRecognitionListener(object : RecognitionListener {
+                          override fun onReadyForSpeech(params: Bundle?) {}
+                          override fun onBeginningOfSpeech() {}
+                          override fun onRmsChanged(rmsdB: Float) {}
+                          override fun onBufferReceived(buffer: ByteArray?) {}
+                          override fun onEndOfSpeech() {}
+                          override fun onPartialResults(partialResults: Bundle?) {}
+                          override fun onEvent(eventType: Int, params: Bundle?) {}
+
+                          override fun onError(error: Int) {
+                              isListening = false
+                              updateOrbState("J", "#1E293B", "#3B82F6")
+                              Toast.makeText(this@FloatingJarvisService, "Awaz clear nahi aayi boss", Toast.LENGTH_SHORT).show()
+                          }
+
+                          override fun onResults(results: Bundle?) {
+                              isListening = false
+                              val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                                  ?.firstOrNull()
+
+                              if (spoken.isNullOrBlank()) {
+                                  updateOrbState("J", "#1E293B", "#3B82F6")
+                                  return
+                              }
+                              executeVoiceCommand(spoken)
+                          }
+                      })
+                  }
+
+                  val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                      putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                      putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+                      putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
+                  }
+                  speechRecognizer?.startListening(intent)
+              }
+
+              private fun executeVoiceCommand(command: String) {
+                  val prefs = getSharedPreferences("jarvis_prefs", Context.MODE_PRIVATE)
+                  val groqKey = prefs.getString("groq_api_key", "") ?: ""
+                  val geminiKey = prefs.getString("gemini_api_key", "") ?: ""
+
+                  updateOrbState("X", "#7F1D1D", "#EF4444")
+                  Toast.makeText(this, "Jarvis: $command", Toast.LENGTH_SHORT).show()
+
+                  serviceScope.launch {
+                      val result = JarvisAgent.runCommand(groqKey, geminiKey, command) { _ -> }
+                      updateOrbState("J", "#1E293B", "#3B82F6")
+                      Toast.makeText(this@FloatingJarvisService, result, Toast.LENGTH_LONG).show()
+                      speak(result)
+                  }
+              }
+
+              private fun updateOrbState(label: String, fill: String, stroke: String) {
+                  Handler(Looper.getMainLooper()).post {
+                      orbView.text = label
+                      orbView.background = makeOrbBg(fill, stroke)
+                  }
+              }
+
+              override fun onDestroy() {
+                  super.onDestroy()
+                  JarvisAgent.stop()
+                  serviceScope.cancel()
+                  speechRecognizer?.destroy()
+                  tts?.shutdown()
+                  try {
+                      if (::orbView.isInitialized) windowManager.removeView(orbView)
+                  } catch (_: Exception) {}
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/ashish/jarvis/MainActivity.kt
+          package com.ashish.jarvis
+
+          import android.Manifest
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.graphics.Color
+          import android.graphics.drawable.GradientDrawable
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.view.Gravity
+          import android.widget.*
+          import androidx.appcompat.app.AppCompatActivity
+          import androidx.core.app.ActivityCompat
+          import androidx.core.content.ContextCompat
+          import kotlinx.coroutines.*
+
+          class MainActivity : AppCompatActivity() {
+
+              private val uiScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+
+                  val prefs = getSharedPreferences("jarvis_prefs", Context.MODE_PRIVATE)
+
+                  val scroll = ScrollView(this).apply {
+                      setBackgroundColor(Color.parseColor("#0B0F17"))
+                  }
+
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(48, 72, 48, 72)
+                  }
+
+                  val title = TextView(this).apply {
+                      text = "JARVIS TURBO v1.2"
+                      textSize = 26f
+                      setTextColor(Color.WHITE)
+                      setPadding(0, 0, 0, 8)
+                  }
+
+                  val subtitle = TextView(this).apply {
+                      text = "Groq Fast Engine + Instant Local Mode • Banking Shield"
+                      textSize = 13f
+                      setTextColor(Color.parseColor("#94A3B8"))
+                      setPadding(0, 0, 0, 32)
+                  }
+
+                  val groqInput = EditText(this).apply {
+                      hint = "Groq API Key (gsk_... FAST & FREE)"
+                      setText(prefs.getString("groq_api_key", ""))
+                      setTextColor(Color.WHITE)
+                      setHintTextColor(Color.parseColor("#64748B"))
+                      background = roundedBox("#161D2B", "#3B82F6")
+                      setPadding(32, 28, 32, 28)
+                  }
+
+                  val geminiInput = EditText(this).apply {
+                      hint = "Backup Gemini API Key (optional)"
+                      setText(prefs.getString("gemini_api_key", ""))
+                      setTextColor(Color.WHITE)
+                      setHintTextColor(Color.parseColor("#64748B"))
+                      background = roundedBox("#161D2B", "#334155")
+                      setPadding(32, 28, 32, 28)
+                  }
+
+                  val saveBtn = styledButton("Save API Keys", "#2563EB") {
+                      prefs.edit()
+                          .putString("groq_api_key", groqInput.text.toString().trim())
+                          .putString("gemini_api_key", geminiInput.text.toString().trim())
+                          .apply()
+                      Toast.makeText(this, "API Keys saved, boss!", Toast.LENGTH_SHORT).show()
+                  }
+
+                  val permMicBtn = styledButton("1. Allow Mic & Notifications", "#1E293B") {
+                      val perms = mutableListOf(Manifest.permission.RECORD_AUDIO)
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                          perms.add(Manifest.permission.POST_NOTIFICATIONS)
+                      }
+                      ActivityCompat.requestPermissions(this, perms.toTypedArray(), 101)
+                  }
+
+                  val permOverlayBtn = styledButton("2. Allow Floating Overlay", "#1E293B") {
+                      if (!Settings.canDrawOverlays(this)) {
+                          startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                      } else {
+                          Toast.makeText(this, "Overlay already enabled!", Toast.LENGTH_SHORT).show()
+                      }
+                  }
+
+                  val permAccBtn = styledButton("3. Enable Accessibility Service", "#1E293B") {
+                      startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                  }
+
+                  val startOrbBtn = styledButton("Start Jarvis Floating Orb", "#16A34A") {
+                      if (!Settings.canDrawOverlays(this)) {
+                          Toast.makeText(this, "Pehle Floating Overlay allow karo boss", Toast.LENGTH_SHORT).show()
+                          return@styledButton
+                      }
+                      if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                          != PackageManager.PERMISSION_GRANTED
+                      ) {
+                          Toast.makeText(this, "Pehle Mic permission allow karo boss", Toast.LENGTH_SHORT).show()
+                          return@styledButton
+                      }
+                      ContextCompat.startForegroundService(this, Intent(this, FloatingJarvisService::class.java))
+                      Toast.makeText(this, "Jarvis Turbo Orb active!", Toast.LENGTH_SHORT).show()
+                  }
+
+                  val stopOrbBtn = styledButton("Stop Jarvis Orb", "#991B1B") {
+                      stopService(Intent(this, FloatingJarvisService::class.java))
+                      Toast.makeText(this, "Jarvis Orb band kar diya", Toast.LENGTH_SHORT).show()
+                  }
+
+                  val cmdInput = EditText(this).apply {
+                      hint = "Test command (e.g., Open YouTube)"
+                      setTextColor(Color.WHITE)
+                      setHintTextColor(Color.parseColor("#64748B"))
+                      background = roundedBox("#161D2B", "#334155")
+                      setPadding(32, 28, 32, 28)
+                  }
+
+                  val statusLog = TextView(this).apply {
+                      text = "Status: Ready"
+                      textSize = 13f
+                      setTextColor(Color.parseColor("#38BDF8"))
+                      background = roundedBox("#111827", "#1E293B")
+                      setPadding(28, 24, 28, 24)
+                  }
+
+                  val runCmdBtn = styledButton("Run Text Command", "#7C3AED") {
+                      val gKey = prefs.getString("groq_api_key", "") ?: ""
+                      val gemKey = prefs.getString("gemini_api_key", "") ?: ""
+                      val cmd = cmdInput.text.toString().trim()
+                      if (cmd.isNotEmpty()) {
+                          statusLog.text = "Status: Starting '$cmd'..."
+                          uiScope.launch {
+                              val res = JarvisAgent.runCommand(gKey, gemKey, cmd) { st ->
+                                  runOnUiThread { statusLog.text = "Status: $st" }
+                              }
+                              statusLog.text = "Result: $res"
+                              Toast.makeText(this@MainActivity, res, Toast.LENGTH_LONG).show()
+                          }
+                      }
+                  }
+
+                  listOf(
+                      title, subtitle, groqInput, geminiInput, saveBtn,
+                      permMicBtn, permOverlayBtn, permAccBtn,
+                      startOrbBtn, stopOrbBtn, cmdInput, runCmdBtn, statusLog
+                  ).forEach { view ->
+                      val lp = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      ).apply { bottomMargin = 24 }
+                      root.addView(view, lp)
+                  }
+
+                  scroll.addView(root)
+                  setContentView(scroll)
+              }
+
+              private fun roundedBox(bgHex: String, borderHex: String): GradientDrawable {
+                  return GradientDrawable().apply {
+                      cornerRadius = 28f
+                      setColor(Color.parseColor(bgHex))
+                      setStroke(2, Color.parseColor(borderHex))
+                  }
+              }
+
+              private fun styledButton(label: String, bgHex: String, onClick: () -> Unit): Button {
+                  return Button(this).apply {
+                      text = label
+                      setTextColor(Color.WHITE)
+                      isAllCaps = false
+                      textSize = 15f
+                      gravity = Gravity.CENTER
+                      background = roundedBox(bgHex, bgHex)
+                      setPadding(24, 30, 24, 30)
+                      setOnClickListener { onClick() }
+                  }
+              }
+
+              override fun onDestroy() {
+                  super.onDestroy()
+                  uiScope.cancel()
+              }
+          }
+          EOF
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Jarvis-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
